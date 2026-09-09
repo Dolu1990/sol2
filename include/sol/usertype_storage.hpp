@@ -33,7 +33,11 @@
 
 namespace sol { namespace u_detail {
 
+#if SOL_IS_ON(SOL_COMPILER_VCXX)
+	struct __single_inheritance usertype_storage_base;
+#else
 	struct usertype_storage_base;
+#endif
 	template <typename T>
 	struct usertype_storage;
 
