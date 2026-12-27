@@ -478,6 +478,46 @@ namespace sol {
 			     detail::demangle<T>().data());
 		}
 
+		// The destroy functions above take their argument on trust: the collector hands them a
+		// userdata of their own type, once. A metatable carries guarded_destroy as __gc in their
+		// place, so the same holds whoever calls it. Upvalue 1 is the metatable it was installed in,
+		// upvalue 2 the destroy function. It runs that function only on a full userdata that still
+		// has that metatable, and takes the metatable off first: a second call, or a later use of
+		// the object as its type, is refused.
+		inline int guarded_destroy(lua_State* L) {
+			if (lua_type(L, 1) != LUA_TUSERDATA || lua_getmetatable(L, 1) == 0) {
+				return 0;
+			}
+			const bool own = lua_rawequal(L, -1, lua_upvalueindex(1)) == 1;
+			lua_pop(L, 1);
+			if (!own) {
+				return 0;
+			}
+			lua_pushnil(L);
+			lua_setmetatable(L, 1);
+			lua_CFunction destroy = lua_tocfunction(L, lua_upvalueindex(2));
+			return destroy(L);
+		}
+
+		// Sets __gc of the metatable at metatable_index to destroy, guarded as above.
+		inline void set_guarded_destructor(lua_State* L, int metatable_index, lua_CFunction destroy) {
+			metatable_index = lua_absindex(L, metatable_index);
+			lua_pushliteral(L, "__gc");
+			lua_pushvalue(L, metatable_index);
+			lua_pushcfunction(L, destroy);
+			lua_pushcclosure(L, &guarded_destroy, 2);
+			lua_rawset(L, metatable_index);
+		}
+
+		// Keeps scripts away from a metatable sol2 made: getmetatable answers false. The metatable
+		// holds __gc, the index functions and, for usertypes, raw pointers.
+		inline void hide_metatable(lua_State* L, int metatable_index) {
+			metatable_index = lua_absindex(L, metatable_index);
+			lua_pushliteral(L, "__metatable");
+			lua_pushboolean(L, 0);
+			lua_rawset(L, metatable_index);
+		}
+
 		template <typename T>
 		void reserve(T&, std::size_t) {
 		}

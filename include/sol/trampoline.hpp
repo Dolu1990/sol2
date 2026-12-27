@@ -57,7 +57,9 @@ namespace sol {
 		}
 
 		inline int call_exception_handler(lua_State* L, optional<const std::exception&> maybe_ex, string_view what) {
-			lua_getglobal(L, default_exception_handler_name());
+			// In the registry, not the global table: this light userdata is called as a function,
+			// and scripts may be untrusted.
+			lua_getfield(L, LUA_REGISTRYINDEX, default_exception_handler_name());
 			type t = static_cast<type>(lua_type(L, -1));
 			if (t != type::lightuserdata) {
 				lua_pop(L, 1);
@@ -208,7 +210,7 @@ namespace sol {
 		void* storage;
 		std::memcpy(&storage, &exf, sizeof(exception_handler_function));
 		lua_pushlightuserdata(L, storage);
-		lua_setglobal(L, detail::default_exception_handler_name());
+		lua_setfield(L, LUA_REGISTRYINDEX, detail::default_exception_handler_name());
 	}
 } // namespace sol
 

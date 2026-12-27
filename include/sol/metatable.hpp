@@ -176,7 +176,8 @@ namespace sol {
 				if (smt == u_detail::submetatable_type::named) {
 					// use .data() to make it treat it like a c string,
 					// which it is...
-					stack::set_field<true>(L, gcmetakey.data(), lua_nil);
+					lua_pushnil(L);
+					u_detail::set_storage_entry(L, gcmetakey.data());
 				}
 				else {
 					// do not change the values in the registry: they need to be present

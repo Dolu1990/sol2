@@ -350,13 +350,17 @@ namespace sol {
 						{ "find", &meta_usertype_container::find_call },
 						{ "index_of", &meta_usertype_container::index_of_call },
 						{ "erase", &meta_usertype_container::erase_call },
-						std::is_pointer<T>::value ? luaL_Reg{ nullptr, nullptr } : luaL_Reg{ "__gc", &detail::usertype_alloc_destroy<T> },
+						{ nullptr, nullptr },
 						{ nullptr, nullptr }
 						// clang-format on 
 					} };
 
 					if (luaL_newmetatable(L, metakey) == 1) {
 						luaL_setfuncs(L, reg.data(), 0);
+						if (!std::is_pointer<T>::value) {
+							detail::set_guarded_destructor(L, -1, &detail::usertype_alloc_destroy<T>);
+						}
+						detail::hide_metatable(L, -1);
 					}
 					lua_setmetatable(L, -2);
 				}

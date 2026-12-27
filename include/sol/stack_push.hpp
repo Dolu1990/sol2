@@ -266,8 +266,9 @@ namespace sol { namespace stack {
 					int index = 0;
 					detail::indexed_insert insert_callable(registration_table, index);
 					detail::insert_default_registrations<element>(insert_callable, detail::property_always_true);
-					registration_table[index] = { to_string(meta_function::garbage_collect).c_str(), detail::make_destructor<T>() };
 					luaL_setfuncs(L, registration_table, 0);
+					detail::set_guarded_destructor(L, -1, detail::make_destructor<T>());
+					detail::hide_metatable(L, -1);
 				}
 				lua_setmetatable(L, -2);
 				*fx = detail::usertype_unique_alloc_destroy<element, actual>;
@@ -676,8 +677,8 @@ namespace sol { namespace stack {
 #endif // make sure stack doesn't overflow
 				if (luaL_newmetatable(L, name) != 0) {
 					lua_CFunction cdel = detail::user_alloc_destroy<T>;
-					lua_pushcclosure(L, cdel, 0);
-					lua_setfield(L, -2, "__gc");
+					detail::set_guarded_destructor(L, -1, cdel);
+					detail::hide_metatable(L, -1);
 				}
 				lua_setmetatable(L, -2);
 			}

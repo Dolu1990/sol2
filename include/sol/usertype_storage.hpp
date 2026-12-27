@@ -153,7 +153,48 @@ namespace sol { namespace u_detail {
 		}
 	};
 
+	// Names a metatable keeps for the language and for sol2: metamethods (__gc, __index, ...) and
+	// sol2's own entries, which hold raw pointers. Scripts may be untrusted, so they neither read
+	// these through an object or a type table, nor set them on a type table. C++ still can.
+	inline bool is_reserved_key(string_view key) noexcept {
+		return (key.size() >= 2 && key[0] == '_' && key[1] == '_') || key == "class_check" || key == "class_cast";
+	}
+
+	inline bool is_reserved_key(lua_State* L_, int index) {
+		return lua_type(L_, index) == LUA_TSTRING && is_reserved_key(stack::get<string_view>(L_, index));
+	}
+
+	// Storage entries sit in the registry, out of a script's reach (upstream sol2 uses the global table).
+	inline void push_storage_entry(lua_State* L_, const char* gcmetakey) {
+		lua_getfield(L_, LUA_REGISTRYINDEX, gcmetakey);
+	}
+
+	// Pops the value on top of the stack into the storage entry.
+	inline void set_storage_entry(lua_State* L_, const char* gcmetakey) {
+		lua_setfield(L_, LUA_REGISTRYINDEX, gcmetakey);
+	}
+
+	// Scripts index a usertype without variables through a table of its own (see register_usertype),
+	// not through the metatable. Expects a key on top of the stack and pops it; copies
+	// metatable[key] into that table when the metatable has one. metatable_index is absolute.
+	inline void mirror_into_index_table(lua_State* L_, int metatable_index) {
+		lua_pushliteral(L_, "__index");
+		lua_rawget(L_, metatable_index);
+		if (lua_type(L_, -1) != LUA_TTABLE) {
+			lua_pop(L_, 2);
+			return;
+		}
+		lua_insert(L_, -2);
+		lua_pushvalue(L_, -1);
+		lua_rawget(L_, metatable_index);
+		lua_rawset(L_, -3);
+		lua_pop(L_, 1);
+	}
+
 	inline int index_fail(lua_State* L_) {
+		if (is_reserved_key(L_, 2)) {
+			return stack::push(L_, lua_nil);
+		}
 		if (lua_getmetatable(L_, 1) == 1) {
 			int metatarget = lua_gettop(L_);
 			stack::get_field<false, true>(L_, stack_reference(L_, raw_index(2)), metatarget);
@@ -238,6 +279,10 @@ namespace sol { namespace u_detail {
 			else {
 				stack::set_field<false, true>(L_, key, make_closure(call_func, nullptr, ics.binding_data), t.stack_index());
 			}
+			if (!is_reserved_key(key)) {
+				lua_pushlstring(L_, key.data(), key.size());
+				mirror_into_index_table(L_, t.stack_index());
+			}
 			t.pop(L_);
 		}
 	};
@@ -253,6 +298,13 @@ namespace sol { namespace u_detail {
 			int fast_index_table_push = fast_index_table_.push(L_);
 			stateless_stack_reference t(L_, -fast_index_table_push);
 			stack::set_field<false, true>(L_, key, value, t.stack_index());
+			key.push(L_);
+			if (is_reserved_key(L_, -1)) {
+				lua_pop(L_, 1);
+			}
+			else {
+				mirror_into_index_table(L_, t.stack_index());
+			}
 			t.pop(L_);
 		}
 	};
@@ -592,6 +644,11 @@ namespace sol { namespace u_detail {
 		void set(lua_State* L, Key&& key, Value&& value);
 
 		static int new_index_target_set(lua_State* L, void* target) {
+			// A script adding to a type table: reserved names would replace the destructor, the
+			// index functions or the pointers sol2 reads back from the metatables.
+			if (is_reserved_key(L, 2)) {
+				return luaL_error(L, "sol: cannot set a reserved name on a usertype from Lua");
+			}
 			usertype_storage_base& self = *static_cast<usertype_storage_base*>(target);
 			self.set(L, reference(L, raw_index(2)), reference(L, raw_index(3)));
 			return 0;
@@ -857,13 +914,14 @@ namespace sol { namespace u_detail {
 		usertype_storage_metatable.pop();
 
 		// set the usertype storage and its metatable
-		// into the global table...
-		stack::set_field<true>(L, gcmetakey, usertype_storage_ref);
+		// into the registry...
+		usertype_storage_ref.push();
+		set_storage_entry(L, gcmetakey);
 		usertype_storage_ref.pop();
 
 		// then retrieve the lua-stored version so we have a well-pinned
 		// reference that does not die
-		stack::get_field<true>(L, gcmetakey);
+		push_storage_entry(L, gcmetakey);
 		usertype_storage<T>& target_umt = stack::pop<user<usertype_storage<T>>>(L);
 		return target_umt;
 	}
@@ -898,14 +956,14 @@ namespace sol { namespace u_detail {
 
 
 	inline optional<usertype_storage_base&> maybe_get_usertype_storage_base(lua_State* L, const char* gcmetakey) {
-		stack::get_field<true>(L, gcmetakey);
+		push_storage_entry(L, gcmetakey);
 		auto maybe_storage = maybe_as_usertype_storage_base(L, lua_gettop(L));
 		lua_pop(L, 1);
 		return maybe_storage;
 	}
 
 	inline usertype_storage_base& get_usertype_storage_base(lua_State* L, const char* gcmetakey) {
-		stack::get_field<true>(L, gcmetakey);
+		push_storage_entry(L, gcmetakey);
 		stack::record tracking;
 		usertype_storage_base& target_umt = stack::stack_detail::unchecked_unqualified_get<user<usertype_storage_base>>(L, -1, tracking);
 		lua_pop(L, 1);
@@ -915,7 +973,7 @@ namespace sol { namespace u_detail {
 	template <typename T>
 	inline optional<usertype_storage<T>&> maybe_get_usertype_storage(lua_State* L) {
 		const char* gcmetakey = &usertype_traits<T>::gc_table()[0];
-		stack::get_field<true>(L, gcmetakey);
+		push_storage_entry(L, gcmetakey);
 		int target = lua_gettop(L);
 		if (!stack::check<user<usertype_storage<T>>>(L, target)) {
 			return nullopt;
@@ -927,7 +985,7 @@ namespace sol { namespace u_detail {
 	template <typename T>
 	inline usertype_storage<T>& get_usertype_storage(lua_State* L) {
 		const char* gcmetakey = &usertype_traits<T>::gc_table()[0];
-		stack::get_field<true>(L, gcmetakey);
+		push_storage_entry(L, gcmetakey);
 		usertype_storage<T>& target_umt = stack::pop<user<usertype_storage<T>>>(L);
 		return target_umt;
 	}
@@ -937,7 +995,7 @@ namespace sol { namespace u_detail {
 		using u_traits = usertype_traits<T>;
 
 		const char* gcmetakey = &u_traits::gc_table()[0];
-		stack::get_field<true>(L, gcmetakey);
+		push_storage_entry(L, gcmetakey);
 		if (!stack::check<user<usertype_storage<T>>>(L)) {
 			lua_pop(L, 1);
 			return;
@@ -947,7 +1005,8 @@ namespace sol { namespace u_detail {
 
 		clear_usertype_registry_names<T>(L);
 
-		stack::set_field<true>(L, gcmetakey, lua_nil);
+		lua_pushnil(L);
+		set_storage_entry(L, gcmetakey);
 	}
 
 	template <typename T, automagic_flags enrollment_flags>
@@ -1076,23 +1135,24 @@ namespace sol { namespace u_detail {
 				break;
 			case submetatable_type::unique:
 				if constexpr (std::is_destructible_v<T>) {
-					stack::set_field<false, true>(L_, meta_function::garbage_collect, &detail::unique_destroy<T>, t.stack_index());
+					detail::set_guarded_destructor(L_, t.stack_index(), &detail::unique_destroy<T>);
 				}
 				else {
-					stack::set_field<false, true>(L_, meta_function::garbage_collect, &detail::cannot_destroy<T>, t.stack_index());
+					detail::set_guarded_destructor(L_, t.stack_index(), &detail::cannot_destroy<T>);
 				}
 				break;
 			case submetatable_type::value:
 			case submetatable_type::const_value:
 			default:
 				if constexpr (std::is_destructible_v<T>) {
-					stack::set_field<false, true>(L_, meta_function::garbage_collect, detail::make_destructor<T>(), t.stack_index());
+					detail::set_guarded_destructor(L_, t.stack_index(), detail::make_destructor<T>());
 				}
 				else {
-					stack::set_field<false, true>(L_, meta_function::garbage_collect, &detail::cannot_destroy<T>, t.stack_index());
+					detail::set_guarded_destructor(L_, t.stack_index(), &detail::cannot_destroy<T>);
 				}
 				break;
 			}
+			detail::hide_metatable(L_, t.stack_index());
 
 			static_assert(sizeof(void*) <= sizeof(detail::inheritance_check_function),
 				"The size of this data pointer is too small to fit the inheritance checking function: file a bug "
@@ -1137,8 +1197,13 @@ namespace sol { namespace u_detail {
 			}
 			else {
 				// otherwise just plain for index,
-				// and elaborated for new_index
-				stack::set_field<false, true>(L_, meta_function::index, t, t.stack_index());
+				// and elaborated for new_index.
+				// The table scripts index through is a table of its own, which set() fills along
+				// with the metatable (mirror_into_index_table). Upstream sol2 uses the metatable
+				// itself, which hands scripts __gc, the index functions and sol2's pointers.
+				lua_pushliteral(L_, "__index");
+				lua_createtable(L_, 0, 8);
+				lua_rawset(L_, t.stack_index());
 				stack::set_field<false, true>(L_,
 					meta_function::new_index,
 					make_closure(uts::template index_call<true>, nullptr, light_storage, light_base_storage, nullptr, toplevel_magic),

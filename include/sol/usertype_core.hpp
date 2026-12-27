@@ -191,10 +191,11 @@ namespace sol {
 			int index = 0;
 			detail::indexed_insert insert_fx(l, index);
 			detail::insert_default_registrations<T>(insert_fx, detail::property_always_true);
-			if constexpr (!std::is_pointer_v<X>) {
-				l[index] = luaL_Reg { to_string(meta_function::garbage_collect).c_str(), detail::make_destructor<T>() };
-			}
 			luaL_setfuncs(L, l, 0);
+			if constexpr (!std::is_pointer_v<X>) {
+				detail::set_guarded_destructor(L, -1, detail::make_destructor<T>());
+			}
+			detail::hide_metatable(L, -1);
 
 			// __type table
 			lua_createtable(L, 0, 2);

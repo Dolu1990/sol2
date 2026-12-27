@@ -81,7 +81,8 @@ namespace sol { namespace detail {
 		if (is_stack_based_v<Reference> || L_ == nullptr)
 			return Reference(L_, lua_nil);
 		L_ = IsMainReference ? main_thread(L_, L_) : L_;
-		lua_getglobal(L_, default_handler_name());
+		// In the registry, not the global table: scripts may be untrusted.
+		lua_getfield(L_, LUA_REGISTRYINDEX, default_handler_name());
 		auto pp = stack::pop_n(L_, 1);
 		return Reference(L_, -1);
 	}
@@ -96,11 +97,11 @@ namespace sol { namespace detail {
 			luaL_checkstack(L, 1, detail::not_enough_stack_space_generic);
 #endif // make sure stack doesn't overflow
 			lua_pushnil(L);
-			lua_setglobal(L, default_handler_name());
+			lua_setfield(L, LUA_REGISTRYINDEX, default_handler_name());
 		}
 		else {
 			ref.push(L);
-			lua_setglobal(L, default_handler_name());
+			lua_setfield(L, LUA_REGISTRYINDEX, default_handler_name());
 		}
 	}
 }} // namespace sol::detail
