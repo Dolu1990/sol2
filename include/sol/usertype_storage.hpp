@@ -644,14 +644,15 @@ namespace sol { namespace u_detail {
 		void set(lua_State* L, Key&& key, Value&& value);
 
 		static int new_index_target_set(lua_State* L, void* target) {
-			// A script adding to a type table: reserved names would replace the destructor, the
-			// index functions or the pointers sol2 reads back from the metatables.
-			if (is_reserved_key(L, 2)) {
-				return luaL_error(L, "sol: cannot set a reserved name on a usertype from Lua");
-			}
-			usertype_storage_base& self = *static_cast<usertype_storage_base*>(target);
-			self.set(L, reference(L, raw_index(2)), reference(L, raw_index(3)));
-			return 0;
+			// A script writing to a type table. Every such write is refused:
+			// - a reserved name would replace the destructor, the index functions or the pointers
+			//   sol2 reads back from the metatables;
+			// - a name bound from C++ would destroy that binding, which a method value the script
+			//   read earlier still points into;
+			// - any name keeps a copy of itself in native memory until the state closes.
+			// C++ adds to a usertype through usertype<T>::set, which does not come here.
+			(void)target;
+			return luaL_error(L, "sol: a usertype table cannot be written from Lua");
 		}
 
 		~usertype_storage_base() {
