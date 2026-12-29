@@ -192,7 +192,8 @@ namespace sol {
 			detail::indexed_insert insert_fx(l, index);
 			detail::insert_default_registrations<T>(insert_fx, detail::property_always_true);
 			luaL_setfuncs(L, l, 0);
-			if constexpr (!std::is_pointer_v<X>) {
+			// A value with a trivial destructor needs no __gc (see usertype_storage.hpp).
+			if constexpr (!std::is_pointer_v<X> && !std::is_trivially_destructible_v<T>) {
 				detail::set_guarded_destructor(L, -1, detail::make_destructor<T>());
 			}
 			detail::hide_metatable(L, -1);

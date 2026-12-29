@@ -1145,7 +1145,12 @@ namespace sol { namespace u_detail {
 			case submetatable_type::value:
 			case submetatable_type::const_value:
 			default:
-				if constexpr (std::is_destructible_v<T>) {
+				if constexpr (std::is_trivially_destructible_v<T>) {
+					// Nothing to run when the value is collected. Without __gc, Lua frees such a
+					// userdata with the rest; with it, each one is kept for a further cycle and
+					// its finalizer called. Small math values are made by the million.
+				}
+				else if constexpr (std::is_destructible_v<T>) {
 					detail::set_guarded_destructor(L_, t.stack_index(), detail::make_destructor<T>());
 				}
 				else {
