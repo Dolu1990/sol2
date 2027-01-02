@@ -70,6 +70,23 @@ namespace sol { namespace stack {
 			return impl_check_metatable(L_, index, usertype_traits<T>::metatable(), poptable);
 		}
 
+		// True when the value at index is a full userdata with the metatable sol2 gives a smart
+		// pointer to Element. The conversions that take a smart pointer by value read it out of
+		// the userdata's bytes, and ask this first: a userdata of another type holds bytes a script
+		// chose, and a destroyed one (sol.destroyed) holds a smart pointer that is gone. A smart
+		// pointer to a derived type has another metatable and is not taken for one to its base.
+		template <typename Element>
+		inline bool is_unique_userdata(lua_State* L_, int index) {
+			if (lua_type(L_, index) != LUA_TUSERDATA || lua_getmetatable(L_, index) == 0) {
+				return false;
+			}
+			if (check_metatable<d::u<meta::unqualified_t<Element>>>(L_, lua_gettop(L_))) {
+				return true;
+			}
+			lua_pop(L_, 1);
+			return false;
+		}
+
 		template <type expected, int (*check_func)(lua_State*, int)>
 		struct basic_check {
 			template <typename Handler>

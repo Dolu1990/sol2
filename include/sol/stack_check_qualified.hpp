@@ -45,6 +45,10 @@ namespace sol { namespace stack {
 						handler(L, index, type::userdata, indextype, "value is not a userdata");
 						return false;
 					}
+					if (!stack_detail::is_unique_userdata<element>(L, index)) {
+						handler(L, index, type::userdata, indextype, "value is a userdata but is not the correct unique usertype");
+						return false;
+					}
 					void* memory = lua_touserdata(L, index);
 					memory = detail::align_usertype_unique_destructor(memory);
 					detail::unique_destructor& pdx = *static_cast<detail::unique_destructor*>(memory);

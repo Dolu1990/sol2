@@ -68,6 +68,9 @@ namespace sol { namespace stack {
 				using element = unique_usertype_element_t<Tu>;
 				using actual = unique_usertype_actual_t<Tu>;
 				tracking.use(1);
+				if (!stack_detail::is_unique_userdata<element>(L, index)) {
+					return OptionalType();
+				}
 				void* memory = lua_touserdata(L, index);
 				memory = detail::align_usertype_unique_destructor(memory);
 				detail::unique_destructor& pdx = *static_cast<detail::unique_destructor*>(memory);
