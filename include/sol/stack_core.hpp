@@ -478,12 +478,39 @@ namespace sol {
 			     detail::demangle<T>().data());
 		}
 
+		// Keeps scripts away from a metatable sol2 made: getmetatable answers false. The metatable
+		// holds __gc, the index functions and, for usertypes, raw pointers.
+		inline void hide_metatable(lua_State* L, int metatable_index) {
+			metatable_index = lua_absindex(L, metatable_index);
+			lua_pushliteral(L, "__metatable");
+			lua_pushboolean(L, 0);
+			lua_rawset(L, metatable_index);
+		}
+
+		inline const char* destroyed_metatable_name() {
+			return "sol.destroyed";
+		}
+
+		// Pushes the metatable of a destroyed object: one table for the state, kept in the registry.
+		// A script can still hold an object after its destruction: the collector keeps a finalized
+		// object as a key of a weak table until its next cycle, and a finalizer written in Lua sees
+		// the objects destroyed before it ran. Such an object must pass as no type. The checks take a
+		// userdata without a metatable as a match for any type, so a destroyed object is given this
+		// metatable, which is the metatable of no type and holds no base class check. __name is
+		// read, as a string, when a refusal names the value it got.
+		inline void push_destroyed_metatable(lua_State* L) {
+			if (luaL_newmetatable(L, destroyed_metatable_name()) != 0) {
+				hide_metatable(L, -1);
+			}
+		}
+
 		// The destroy functions above take their argument on trust: the collector hands them a
 		// userdata of their own type, once. A metatable carries guarded_destroy as __gc in their
 		// place, so the same holds whoever calls it. Upvalue 1 is the metatable it was installed in,
-		// upvalue 2 the destroy function. It runs that function only on a full userdata that still
-		// has that metatable, and takes the metatable off first: a second call, or a later use of
-		// the object as its type, is refused.
+		// upvalue 2 the destroy function, upvalue 3 the metatable of a destroyed object. It runs the
+		// destroy function only on a full userdata that still has the metatable of upvalue 1, and
+		// gives it the one of upvalue 3 first: a second call, or a later use of the object as any
+		// type, is refused. It allocates nothing: it runs in the collector and as the state closes.
 		inline int guarded_destroy(lua_State* L) {
 			if (lua_type(L, 1) != LUA_TUSERDATA || lua_getmetatable(L, 1) == 0) {
 				return 0;
@@ -493,7 +520,7 @@ namespace sol {
 			if (!own) {
 				return 0;
 			}
-			lua_pushnil(L);
+			lua_pushvalue(L, lua_upvalueindex(3));
 			lua_setmetatable(L, 1);
 			lua_CFunction destroy = lua_tocfunction(L, lua_upvalueindex(2));
 			return destroy(L);
@@ -502,19 +529,12 @@ namespace sol {
 		// Sets __gc of the metatable at metatable_index to destroy, guarded as above.
 		inline void set_guarded_destructor(lua_State* L, int metatable_index, lua_CFunction destroy) {
 			metatable_index = lua_absindex(L, metatable_index);
+			luaL_checkstack(L, 6, "not enough stack space to set a destructor");
 			lua_pushliteral(L, "__gc");
 			lua_pushvalue(L, metatable_index);
 			lua_pushcfunction(L, destroy);
-			lua_pushcclosure(L, &guarded_destroy, 2);
-			lua_rawset(L, metatable_index);
-		}
-
-		// Keeps scripts away from a metatable sol2 made: getmetatable answers false. The metatable
-		// holds __gc, the index functions and, for usertypes, raw pointers.
-		inline void hide_metatable(lua_State* L, int metatable_index) {
-			metatable_index = lua_absindex(L, metatable_index);
-			lua_pushliteral(L, "__metatable");
-			lua_pushboolean(L, 0);
+			push_destroyed_metatable(L);
+			lua_pushcclosure(L, &guarded_destroy, 3);
 			lua_rawset(L, metatable_index);
 		}
 
